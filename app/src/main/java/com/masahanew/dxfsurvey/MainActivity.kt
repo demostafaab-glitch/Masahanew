@@ -185,7 +185,7 @@ class MainActivity : Activity() {
             addView(detailGroup)
             addView(TextView(this@MainActivity).apply { text = "حجم الرموز والنصوص" })
             addView(SeekBar(this@MainActivity).apply {
-                max = 150
+                max = 300
                 progress = 50
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
@@ -223,6 +223,7 @@ class MainActivity : Activity() {
         SnapMode.MIDDLE -> "منتصف"
         SnapMode.END -> "نهاية"
         SnapMode.POINT -> "نقطة"
+        SnapMode.ENTITY -> "عنصر"
     }
 
     private fun setSnap(mode: SnapMode) {
@@ -308,8 +309,11 @@ class MainActivity : Activity() {
 
     /** Captures coordinates from the screen: the next tap shows its E and N. */
     private fun startCoordCapture() {
-        dxfView.startPick(free = true) { x, y -> showCoordDialog(x, y) }
-        status.text = "اضغط على الشاشة لالتقاط الإحداثيات"
+        dxfView.startPick(modes = setOf(SnapMode.START, SnapMode.END, SnapMode.ENTITY)) { x, y ->
+            dxfView.setCaptureMarker(x, y)
+            showCoordDialog(x, y)
+        }
+        status.text = "التقط بداية أو نهاية أو عنصر"
     }
 
     private fun showCoordDialog(x: Double, y: Double) {
@@ -323,6 +327,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("الإحداثيات الملتقطة")
+            .setOnDismissListener { dxfView.clearCaptureMarker() }
             .setView(box)
             .setPositiveButton("إضافة كنقطة") { _, _ ->
                 val p = pointFrom(eIn, nIn)
