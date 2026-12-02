@@ -48,6 +48,7 @@ class DxfView(context: Context) : View(context) {
     var onPickMiss: (() -> Unit)? = null
 
     private var pickCallback: ((Double, Double) -> Unit)? = null
+    private var freeCapture = false
     private var hoverSnap: DoubleArray? = null
 
     // World to screen: sx = x * scale + offsetX, sy = offsetY - y * scale
@@ -153,14 +154,17 @@ class DxfView(context: Context) : View(context) {
     }
 
     /** Next tap on a snap point calls [callback] with its world coordinates. */
-    fun startPick(callback: (Double, Double) -> Unit) {
+    /** Next tap calls [callback]. With [free] = true any tap counts, otherwise only a snap point. */
+    fun startPick(free: Boolean = false, callback: (Double, Double) -> Unit) {
         pickCallback = callback
+        freeCapture = free
         hoverSnap = null
         invalidate()
     }
 
     fun cancelPick() {
         pickCallback = null
+        freeCapture = false
         hoverSnap = null
         invalidate()
     }
@@ -334,9 +338,10 @@ class DxfView(context: Context) : View(context) {
                 if (!moved) {
                     val cb = pickCallback
                     if (cb != null) {
-                        val c = snapAt(event.x, event.y)
+                        val c = snapAt(event.x, event.y) ?: if (freeCapture) worldAt(event.x, event.y) else null
                         if (c != null) {
                             pickCallback = null
+                            freeCapture = false
                             hoverSnap = null
                             invalidate()
                             cb(c[0], c[1])
@@ -354,6 +359,10 @@ class DxfView(context: Context) : View(context) {
         }
         return true
     }
+
+    /** World coordinates under a screen point. */
+    private fun worldAt(x: Float, y: Float): DoubleArray =
+        doubleArrayOf(((x - offsetX) / scale).toDouble(), ((offsetY - y) / scale).toDouble())
 
     private fun nearest(m: DxfModel, x: Float, y: Float): DxfEntity? {
         var best: DxfEntity? = null
