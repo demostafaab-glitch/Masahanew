@@ -83,6 +83,7 @@ class DxfView(context: Context) : View(context) {
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.DKGRAY
+        textAlign = Paint.Align.CENTER
     }
     private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(0, 150, 60); strokeWidth = 3f; style = Paint.Style.STROKE
@@ -335,7 +336,7 @@ class DxfView(context: Context) : View(context) {
                     is Prim.Dot -> canvas.drawCircle(sx(p.x), sy(p.y), symPx(5f), pointPaint)
                     is Prim.Label -> {
                         textPaint.textSize = (p.height * scale * symbolScale).toFloat().coerceIn(10f, 80f)
-                        canvas.drawText(p.text, sx(p.x), sy(p.y), textPaint)
+                        canvas.drawText(p.text, sx(p.x), sy(p.y) - symPx(8f) - 4f, textPaint)
                     }
                 }
             }
