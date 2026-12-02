@@ -16,7 +16,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Which part of an entity a pick may snap to. */
-enum class SnapMode { START, MIDDLE, END, POINT }
+enum class SnapMode { START, MIDDLE, END, POINT, ENTITY }
 
 /** Role of a marked point on the drawing. */
 enum class Role(val label: String) { STATION("المحطة"), ZERO("التصفير"), TARGET("الهدف") }
@@ -49,7 +49,7 @@ class DxfView(context: Context) : View(context) {
     var onPickMiss: (() -> Unit)? = null
 
     private var pickCallback: ((Double, Double) -> Unit)? = null
-    private var freeCapture = false
+    private var pickModes: Set<SnapMode>? = null
     private var hoverSnap: DoubleArray? = null
 
     // World to screen: sx = x * scale + offsetX, sy = offsetY - y * scale
@@ -117,10 +117,10 @@ class DxfView(context: Context) : View(context) {
     var symbolScale: Float = 1f
     private var baseScale = 1f
 
-    private fun zoomRatio(): Float = (scale / baseScale).coerceIn(0.4f, 4f)
+    private fun zoomRatio(): Float = (scale / baseScale).coerceIn(0.4f, 8f)
 
     private fun symPx(basePx: Float): Float =
-        (basePx * zoomRatio() * symbolScale).coerceIn(basePx * 0.5f, basePx * 3f)
+        (basePx * zoomRatio() * symbolScale).coerceIn(basePx * 0.5f, basePx * 6f)
 
     private var guideStation: Survey.Pt? = null
     private var guideZero: Survey.Pt? = null
@@ -160,6 +160,36 @@ class DxfView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Orange diamond at the last captured coordinate. */
+    private var captureAt: Survey.Pt? = null
+    private val captureFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 140, 0); style = Paint.Style.FILL
+    }
+
+    fun setCaptureMarker(x: Double, y: Double) {
+        captureAt = Survey.Pt(x, y)
+        invalidate()
+    }
+
+    fun clearCaptureMarker() {
+        captureAt = null
+        invalidate()
+    }
+
+    private fun drawCaptureMarker(canvas: Canvas) {
+        val c = captureAt ?: return
+        val x = sx(c.e)
+        val y = sy(c.n)
+        val r = symPx(9f)
+        path.reset()
+        path.moveTo(x, y - r)
+        path.lineTo(x + r, y)
+        path.lineTo(x, y + r)
+        path.lineTo(x - r, y)
+        path.close()
+        canvas.drawPath(path, captureFill)
+    }
+
     private fun drawMarkers(canvas: Canvas) {
         for (mk in markers) {
             val x = sx(mk.x)
@@ -190,17 +220,16 @@ class DxfView(context: Context) : View(context) {
     }
 
     /** Next tap on a snap point calls [callback] with its world coordinates. */
-    /** Next tap calls [callback]. With [free] = true any tap counts, otherwise only a snap point. */
-    fun startPick(free: Boolean = false, callback: (Double, Double) -> Unit) {
+    /** Next tap on a snap point calls [callback]. [modes] limits the snap types; null uses the current snap type. */
+    fun startPick(modes: Set<SnapMode>? = null, callback: (Double, Double) -> Unit) {
         pickCallback = callback
-        freeCapture = free
+        pickModes = modes
         hoverSnap = null
         invalidate()
     }
 
     fun cancelPick() {
         pickCallback = null
-        freeCapture = false
         hoverSnap = null
         invalidate()
     }
@@ -305,7 +334,7 @@ class DxfView(context: Context) : View(context) {
                     }
                     is Prim.Dot -> canvas.drawCircle(sx(p.x), sy(p.y), symPx(5f), pointPaint)
                     is Prim.Label -> {
-                        textPaint.textSize = (p.height * scale * symbolScale).toFloat().coerceIn(10f, 40f)
+                        textPaint.textSize = (p.height * scale * symbolScale).toFloat().coerceIn(10f, 80f)
                         canvas.drawText(p.text, sx(p.x), sy(p.y), textPaint)
                     }
                 }
@@ -313,6 +342,7 @@ class DxfView(context: Context) : View(context) {
         }
         drawGuides(canvas)
         drawMarkers(canvas)
+        drawCaptureMarker(canvas)
         hoverSnap?.let { h ->
             val x = sx(h[0])
             val y = sy(h[1])
@@ -376,10 +406,9 @@ class DxfView(context: Context) : View(context) {
                 if (!moved) {
                     val cb = pickCallback
                     if (cb != null) {
-                        val c = snapAt(event.x, event.y) ?: if (freeCapture) worldAt(event.x, event.y) else null
+                        val c = snapAt(event.x, event.y)
                         if (c != null) {
                             pickCallback = null
-                            freeCapture = false
                             hoverSnap = null
                             invalidate()
                             cb(c[0], c[1])
@@ -442,16 +471,20 @@ class DxfView(context: Context) : View(context) {
     }
 
     /** Nearest snap point of the current [snapMode] within the touch radius, in world coordinates. */
+    /** Nearest snap point within the touch radius. Uses the capture modes if set, else the snap type. */
     private fun snapAt(x: Float, y: Float): DoubleArray? {
+        val modes = pickModes ?: setOf(snapMode)
         var best: DoubleArray? = null
         var bestD = hitRadius
         for (list in cache.values) {
             for (p in list) {
-                for (c in candidates(p)) {
-                    val d = dist(x, y, sx(c[0]), sy(c[1]))
-                    if (d <= bestD) {
-                        bestD = d
-                        best = c
+                for (mode in modes) {
+                    for (c in candidates(p, mode)) {
+                        val d = dist(x, y, sx(c[0]), sy(c[1]))
+                        if (d <= bestD) {
+                            bestD = d
+                            best = c
+                        }
                     }
                 }
             }
@@ -459,15 +492,27 @@ class DxfView(context: Context) : View(context) {
         return best
     }
 
-    private fun candidates(p: Prim): List<DoubleArray> = when (p) {
-        is Prim.Poly -> when (snapMode) {
+    private fun candidates(p: Prim, mode: SnapMode): List<DoubleArray> = when (p) {
+        is Prim.Poly -> when (mode) {
             SnapMode.START -> listOf(p.pts.first())
             SnapMode.END -> listOf(p.pts.last())
             SnapMode.MIDDLE -> midpoints(p)
             SnapMode.POINT -> listOfNotNull(p.center)
+            SnapMode.ENTITY -> listOf(p.center ?: centroid(p))
         }
-        is Prim.Dot -> if (snapMode == SnapMode.POINT) listOf(doubleArrayOf(p.x, p.y)) else emptyList()
-        is Prim.Label -> if (snapMode == SnapMode.POINT) listOf(doubleArrayOf(p.x, p.y)) else emptyList()
+        is Prim.Dot -> if (mode == SnapMode.POINT || mode == SnapMode.ENTITY) listOf(doubleArrayOf(p.x, p.y)) else emptyList()
+        is Prim.Label -> if (mode == SnapMode.POINT || mode == SnapMode.ENTITY) listOf(doubleArrayOf(p.x, p.y)) else emptyList()
+    }
+
+    private fun centroid(p: Prim.Poly): DoubleArray {
+        var sx0 = 0.0
+        var sy0 = 0.0
+        for (v in p.pts) {
+            sx0 += v[0]
+            sy0 += v[1]
+        }
+        val n = p.pts.size.toDouble()
+        return doubleArrayOf(sx0 / n, sy0 / n)
     }
 
     private fun midpoints(p: Prim.Poly): List<DoubleArray> {
