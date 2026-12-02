@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -18,7 +19,7 @@ import android.widget.TableRow
 import android.widget.TextView
 import android.widget.Toast
 
-/** A point listed in the survey table. Angle and distance are null for points made from coordinates only. */
+/** A point listed in the survey table. Angle and distance are null when there is no station/zero yet. */
 private data class SurveyPoint(
     val name: String,
     val e: Double,
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
 
     private lateinit var dxfView: DxfView
     private lateinit var status: TextView
+    private lateinit var infoLine: TextView
     private lateinit var surveyPanel: ScrollView
     private lateinit var stakeGroup: LinearLayout
     private lateinit var detailGroup: LinearLayout
@@ -46,7 +48,11 @@ class MainActivity : Activity() {
 
     private val snapButtons = LinkedHashMap<SnapMode, Button>()
     private val surveyPoints = mutableListOf<SurveyPoint>()
+    private val recentPrefs by lazy { getSharedPreferences("recent_files", MODE_PRIVATE) }
     private var pointNumber = 1
+    private var targetCount = 0
+    private var stationName: String? = null
+    private var zeroName: String? = null
     private var model: DxfModel? = null
 
     private val reqOpen = 1
@@ -79,9 +85,11 @@ class MainActivity : Activity() {
             })
         }
         button("فتح") { openFile() }
+        button("الأخيرة") { showRecentFiles() }
         button("تراجع") { undo() }
         button("نص") { editText() }
-        button("إحداثيات") { editCoords() }
+        button("إحداثيات") { startCoordCapture() }
+        button("نقطة بالإحداثيات") { showManualPointDialog() }
         button("مساحة") { toggleSurveyPanel() }
         button("إيقاف الالتقاط") { stopPicking() }
         button("حفظ كنسخة") { saveCopy() }
@@ -98,14 +106,19 @@ class MainActivity : Activity() {
             snapButtons[mode] = b
         }
 
-        // Survey rows
-        stakeStation = PointRow("المحطة", Role.STATION)
-        stakeZero = PointRow("التصفير", Role.ZERO)
-        stakeTarget = PointRow("الهدف", Role.TARGET)
+        // Survey point rows
+        stakeStation = PointRow("المحطة", Role.STATION, ::stationPicked)
+        stakeZero = PointRow("التصفير", Role.ZERO, ::zeroPicked)
+        stakeTarget = PointRow("الهدف", Role.TARGET, ::targetAdded)
         detailStation = PointRow("المحطة", Role.STATION)
         detailZero = PointRow("التصفير", Role.ZERO)
         angleField = numField("الزاوية الأفقية (غ)", null)
         distField = numField("المسافة (م)", null)
+
+        infoLine = TextView(this).apply {
+            textSize = 15f
+            setPadding(16, 8, 16, 8)
+        }
 
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -121,10 +134,6 @@ class MainActivity : Activity() {
             addView(Button(this@MainActivity).apply {
                 text = "ابدأ التوقيع (محطة ← تصفير ← أهداف)"
                 setOnClickListener { startStakeSequence() }
-            })
-            addView(Button(this@MainActivity).apply {
-                text = "إضافة الهدف المدخل يدوياً"
-                setOnClickListener { addManualTarget() }
             })
         }
 
@@ -167,6 +176,7 @@ class MainActivity : Activity() {
 
         val panelContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(infoLine)
             addView(modeRow)
             addView(snapRow)
             addView(stakeGroup)
@@ -190,6 +200,7 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         setSnap(SnapMode.END)
+        updateInfo()
     }
 
     private fun snapLabel(m: SnapMode): String = when (m) {
@@ -220,56 +231,144 @@ class MainActivity : Activity() {
         status.text = "تم إيقاف الالتقاط"
     }
 
-    /**
-     * Picks a point of [row] with the current snap type. When it is picked, [onDone] runs
-     * (used to chain station → zero → target automatically).
-     */
+    private fun updateInfo() {
+        infoLine.text = "الوقوف: ${stationName ?: "-"}    التصفير: ${zeroName ?: "-"}    الأهداف: $targetCount"
+    }
+
+    // ---------- Picking ----------
+
+    /** Picks a point of [row] with the current snap type, then calls [onDone] with it. */
     private fun pickFor(row: PointRow, onDone: (Survey.Pt) -> Unit = {}) {
         dxfView.startPick { x, y ->
             val p = Survey.Pt(x, y)
             row.fill(p)
             dxfView.setMarker(row.role, x, y)
-            status.text = "تم التقاط ${row.label}: E=${f3(x)}  N=${f3(y)}"
             onDone(p)
         }
         status.text = "اضغط على الشاشة لالتقاط ${row.label} (${snapLabel(dxfView.snapMode)})"
     }
 
-    /** Station, then zero, then targets continuously until "إيقاف الالتقاط". */
+    /** Station, then zero, then targets, one after another. */
     private fun startStakeSequence() {
-        pickFor(stakeStation) {
-            pickFor(stakeZero) {
-                pickFor(stakeTarget, ::onTargetPicked)
+        pickFor(stakeStation) { p ->
+            stationPicked(p)
+            pickFor(stakeZero) { q ->
+                zeroPicked(q)
+                armTarget()
             }
         }
     }
 
-    private fun onTargetPicked(p: Survey.Pt) {
-        val st = stakeStation.value()
-        val z = stakeZero.value()
-        if (st != null && z != null) {
-            val r = Survey.compute(st, z, p)
-            addSurveyPoint(SurveyPoint(nextName(), p.e, p.n, r.horizontalGon, r.distance))
-        } else {
-            toast("حدّد المحطة والتصفير أولاً")
+    /** Keeps picking targets until "إيقاف الالتقاط". */
+    private fun armTarget() {
+        pickFor(stakeTarget) { p ->
+            targetAdded(p)
+            armTarget()
         }
-        pickFor(stakeTarget, ::onTargetPicked)
+    }
+
+    private fun stationPicked(p: Survey.Pt) {
+        val name = nextName()
+        stationName = name
+        drawPoint(p, name)
+        updateInfo()
+    }
+
+    private fun zeroPicked(p: Survey.Pt) {
+        val name = nextName()
+        zeroName = name
+        drawPoint(p, name)
+        updateInfo()
+    }
+
+    private fun targetAdded(p: Survey.Pt) {
+        targetCount++
+        addPoint(p, withStake = true)
+        updateInfo()
     }
 
     private fun addManualTarget() {
-        val st = stakeStation.value()
-        val z = stakeZero.value()
         val t = stakeTarget.value()
-        if (st == null || z == null || t == null) {
-            toast("أدخل المحطة والتصفير والهدف")
+        if (t == null) {
+            toast("أدخل إحداثيات الهدف")
             return
         }
-        val r = Survey.compute(st, z, t)
-        addSurveyPoint(SurveyPoint(nextName(), t.e, t.n, r.horizontalGon, r.distance))
-        dxfView.setMarker(Role.TARGET, t.e, t.n)
+        targetAdded(t)
     }
 
-    /** Detail survey: computes the point, draws it in the file, and lists it. */
+    /** Captures coordinates from the screen: the next tap shows its E and N. */
+    private fun startCoordCapture() {
+        dxfView.startPick(free = true) { x, y -> showCoordDialog(x, y) }
+        status.text = "اضغط على الشاشة لالتقاط الإحداثيات"
+    }
+
+    private fun showCoordDialog(x: Double, y: Double) {
+        val eIn = numField("E (شرق)", x)
+        val nIn = numField("N (شمال)", y)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 0)
+            addView(eIn)
+            addView(nIn)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("الإحداثيات الملتقطة")
+            .setView(box)
+            .setPositiveButton("إضافة كنقطة") { _, _ ->
+                val p = pointFrom(eIn, nIn)
+                if (p == null) toast("قيمة غير صالحة") else addPoint(p, withStake = true)
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    /** Adds a point by typing its coordinates. */
+    private fun showManualPointDialog() {
+        val eIn = numField("E (شرق)", null)
+        val nIn = numField("N (شمال)", null)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 0)
+            addView(eIn)
+            addView(nIn)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("إنشاء نقطة بالإحداثيات")
+            .setView(box)
+            .setPositiveButton("إنشاء") { _, _ ->
+                val p = pointFrom(eIn, nIn)
+                if (p == null) toast("أدخل E وN") else addPoint(p, withStake = true)
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun pointFrom(eIn: EditText, nIn: EditText): Survey.Pt? {
+        val x = parseNum(eIn) ?: return null
+        val y = parseNum(nIn) ?: return null
+        return Survey.Pt(x, y)
+    }
+
+    /** Names the point, draws it, lists it. Angle and distance are added when station and zero exist. */
+    private fun addPoint(p: Survey.Pt, withStake: Boolean): String {
+        val name = nextName()
+        var angle: Double? = null
+        var dist: Double? = null
+        if (withStake) {
+            val st = stakeStation.value()
+            val z = stakeZero.value()
+            if (st != null && z != null) {
+                val r = Survey.compute(st, z, p)
+                angle = r.horizontalGon
+                dist = r.distance
+            }
+        }
+        addSurveyPoint(SurveyPoint(name, p.e, p.n, angle, dist))
+        drawPoint(p, name)
+        return name
+    }
+
+    /** Detail survey: computes the point from station, zero, angle and distance, then creates it. */
     private fun createDetailPoint() {
         val st = detailStation.value()
         val z = detailZero.value()
@@ -281,22 +380,21 @@ class MainActivity : Activity() {
         }
         val p = Survey.pointFromAngleDistance(st, z, ang, d)
         val name = nextName()
-
-        val m = model
-        if (m != null) {
-            m.snapshot()
-            m.entities.add(pointEntity(p))
-            m.entities.add(labelEntity(p, name))
-            dxfView.refreshAll()
-        } else {
-            toast("افتح ملف DXF لرسم النقطة")
-        }
-
+        drawPoint(p, name)
         addSurveyPoint(SurveyPoint(name, p.e, p.n, ang, d))
         resultView.text = "تم إنشاء $name\nE = ${f4(p.e)}\nN = ${f4(p.n)}"
     }
 
     private fun nextName(): String = "P${pointNumber++}"
+
+    /** Draws a point with its name, as an undoable change. */
+    private fun drawPoint(p: Survey.Pt, name: String) {
+        val m = model ?: return
+        m.snapshot()
+        m.entities.add(pointEntity(p))
+        m.entities.add(labelEntity(p, name))
+        dxfView.refreshAll()
+    }
 
     private fun addSurveyPoint(sp: SurveyPoint) {
         surveyPoints.add(sp)
@@ -312,6 +410,8 @@ class MainActivity : Activity() {
     private fun clearTable() {
         while (pointsTable.childCount > 1) pointsTable.removeViewAt(1)
         surveyPoints.clear()
+        targetCount = 0
+        updateInfo()
     }
 
     private fun cell(text: String): TextView = TextView(this).apply {
@@ -340,6 +440,8 @@ class MainActivity : Activity() {
         )
     )
 
+    // ---------- Files ----------
+
     private fun openFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -364,8 +466,14 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (requestCode) {
-            reqOpen -> loadFile(uri)
-            reqSave -> writeFile(uri)
+            reqOpen -> {
+                rememberFile(uri)
+                loadFile(uri)
+            }
+            reqSave -> {
+                writeFile(uri)
+                rememberFile(uri)
+            }
         }
     }
 
@@ -395,6 +503,52 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             toast("خطأ في الحفظ: ${e.message}")
         }
+    }
+
+    /** Keeps the last files opened, so they can be reopened later. */
+    private fun rememberFile(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (e: SecurityException) {
+            // Permission could not be kept; the file can still be opened this session.
+        }
+        val entry = "$uri\t${displayName(uri)}"
+        val rest = recentList().filter { it.first != uri.toString() }.map { "${it.first}\t${it.second}" }
+        recentPrefs.edit().putString("list", (listOf(entry) + rest).take(10).joinToString("\n")).apply()
+    }
+
+    private fun recentList(): List<Pair<String, String>> =
+        (recentPrefs.getString("list", "") ?: "")
+            .lines()
+            .filter { it.contains('\t') }
+            .map {
+                val parts = it.split('\t', limit = 2)
+                parts[0] to parts[1]
+            }
+
+    private fun displayName(uri: Uri): String {
+        contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && c.moveToFirst()) return c.getString(idx)
+        }
+        return uri.lastPathSegment ?: "ملف DXF"
+    }
+
+    private fun showRecentFiles() {
+        val list = recentList()
+        if (list.isEmpty()) {
+            toast("لا توجد ملفات سابقة")
+            return
+        }
+        val names = list.map { it.second as CharSequence }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("الملفات الأخيرة")
+            .setItems(names) { _, which -> loadFile(Uri.parse(list[which].first)) }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun undo() {
@@ -429,41 +583,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun editCoords() {
-        val m = model
-        val e = dxfView.selected
-        if (m == null || e == null) {
-            toast("حدّد كياناً أولاً")
-            return
-        }
-        val pt = e.vertices().firstOrNull()
-        val xIn = numField("X (شرق)", pt?.get(0))
-        val yIn = numField("Y (شمال)", pt?.get(1))
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 0)
-            addView(xIn)
-            addView(yIn)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("تعديل الإحداثيات (النقطة الأولى)")
-            .setView(box)
-            .setPositiveButton("حفظ") { _, _ ->
-                val x = parseNum(xIn)
-                val y = parseNum(yIn)
-                if (x == null || y == null) {
-                    toast("قيمة غير صالحة")
-                } else {
-                    m.snapshot()
-                    e.setFirstPoint(x, y)
-                    dxfView.refreshEntity(e)
-                    status.text = "تم تعديل الإحداثيات"
-                }
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
     private fun numField(label: String, value: Double?): EditText =
         EditText(this).apply {
             hint = label
@@ -484,7 +603,11 @@ class MainActivity : Activity() {
     }
 
     /** One point: East and North fields, plus a button to pick it from the drawing. */
-    private inner class PointRow(val label: String, val role: Role) {
+    private inner class PointRow(
+        val label: String,
+        val role: Role,
+        private val onPick: (Survey.Pt) -> Unit = {}
+    ) {
         private val east = numField("$label E", null)
         private val north = numField("$label N", null)
 
@@ -496,7 +619,7 @@ class MainActivity : Activity() {
             addView(north, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(this@MainActivity).apply {
                 text = "التقاط"
-                setOnClickListener { pickFor(this@PointRow) }
+                setOnClickListener { pickFor(this@PointRow, onPick) }
             })
         }
 
