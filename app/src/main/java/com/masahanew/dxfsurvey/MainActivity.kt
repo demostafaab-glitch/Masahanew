@@ -131,13 +131,13 @@ class MainActivity : Activity() {
 
         stakeGroup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(stakeStation.row)
-            addView(stakeZero.row)
-            addView(stakeTarget.row)
             addView(Button(this@MainActivity).apply {
                 text = "ابدأ التوقيع (محطة ← تصفير ← أهداف)"
                 setOnClickListener { startStakeSequence() }
             })
+            addView(stakeStation.row)
+            addView(stakeZero.row)
+            addView(stakeTarget.row)
         }
 
         detailGroup = LinearLayout(this).apply {
