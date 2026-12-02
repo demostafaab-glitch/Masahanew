@@ -113,18 +113,6 @@ class DxfView(context: Context) : View(context) {
         }
     )
 
-    /** Puts (or moves) the marker of a role. Each role has one marker. */
-    fun setMarker(role: Role, x: Double, y: Double) {
-        markers.removeAll { it.role == role }
-        markers.add(Marker(role, x, y))
-        invalidate()
-    }
-
-    fun clearMarkers() {
-        markers.clear()
-        invalidate()
-    }
-
     /** Symbol size in pixels: follows zoom, times the user's symbol scale, kept within limits. */
     var symbolScale: Float = 1f
     private var baseScale = 1f
