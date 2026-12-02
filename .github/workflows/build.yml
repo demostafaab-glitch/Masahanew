@@ -28,11 +28,11 @@ jobs:
         run: >-
           gradle :app:assembleDebug --no-daemon
           -PversionCode=${{ github.run_number }}
-          -PversionName=1.0.${{ github.run_number }}
+          -PversionName=2.0.${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DXF-Survey-1.0.${{ github.run_number }}
+          name: masah-2.0.${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
 
       - name: Rename APK
@@ -41,6 +41,6 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: DXF Survey 1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: مساح 2.0.${{ github.run_number }}
           files: DXF-Survey.apk
