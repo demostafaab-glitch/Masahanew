@@ -3,6 +3,7 @@ package com.masahanew.dxfsurvey
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -159,11 +160,11 @@ class MainActivity : Activity() {
         // Points table
         pointsTable = TableLayout(this).apply {
             addView(TableRow(this@MainActivity).apply {
-                addView(cell("الاسم"))
-                addView(cell("E"))
-                addView(cell("N"))
-                addView(cell("الزاوية (غ)"))
-                addView(cell("المسافة (م)"))
+                addView(cell("الاسم", 0))
+                addView(cell("E", 1))
+                addView(cell("N", 2))
+                addView(cell("الزاوية (غ)", 3))
+                addView(cell("المسافة (م)", 4))
             })
         }
         val clearButton = Button(this).apply {
@@ -197,8 +198,8 @@ class MainActivity : Activity() {
                 })
             })
             addView(resultView)
-            addView(pointsTable)
             addView(clearButton)
+            addView(pointsTable)
         }
         surveyPanel = ScrollView(this).apply {
             addView(panelContent)
@@ -469,11 +470,11 @@ class MainActivity : Activity() {
     private fun addSurveyPoint(sp: SurveyPoint) {
         surveyPoints.add(sp)
         pointsTable.addView(TableRow(this).apply {
-            addView(cell("${sp.symbol} ${sp.name}"))
-            addView(cell(f3(sp.e)))
-            addView(cell(f3(sp.n)))
-            addView(cell(sp.angleGon?.let { f4(it) } ?: "-"))
-            addView(cell(sp.distance?.let { f3(it) } ?: "-"))
+            addView(cell("${sp.symbol} ${sp.name}", 0))
+            addView(cell(f3(sp.e), 1))
+            addView(cell(f3(sp.n), 2))
+            addView(cell(sp.angleGon?.let { f4(it) } ?: "-", 3))
+            addView(cell(sp.distance?.let { f3(it) } ?: "-", 4))
         })
     }
 
@@ -486,9 +487,19 @@ class MainActivity : Activity() {
         updateGuides()
     }
 
-    private fun cell(text: String): TextView = TextView(this).apply {
+    /** One color per table column: name, E, N, angle, distance. */
+    private val columnColors = intArrayOf(
+        Color.rgb(30, 136, 229),
+        Color.rgb(67, 160, 71),
+        Color.rgb(229, 57, 53),
+        Color.rgb(251, 140, 0),
+        Color.rgb(142, 36, 170)
+    )
+
+    private fun cell(text: String, col: Int): TextView = TextView(this).apply {
         this.text = text
         textSize = 14f
+        setTextColor(columnColors[col])
         setPadding(12, 8, 12, 8)
     }
 
