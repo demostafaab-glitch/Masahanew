@@ -67,7 +67,7 @@ class MainActivity : Activity() {
         status = TextView(this).apply {
             textSize = 14f
             setPadding(16, 8, 16, 8)
-            text = "DXF Survey v${BuildConfig.VERSION_NAME} — تصميم المهندس مصطفى عبدو"
+            text = "مساح v${BuildConfig.VERSION_NAME} — تصميم المهندس ${Contact.NAME}"
         }
         dxfView.onSelectionChanged = { e ->
             status.text = if (e != null) "محدد: ${e.type}" else "لا يوجد تحديد"
@@ -216,6 +216,21 @@ class MainActivity : Activity() {
         setContentView(root)
         setSnap(SnapMode.END)
         updateInfo()
+        showWelcomeOnce()
+    }
+
+    /** Welcome message with the designer's contact details. Shown only on the first launch. */
+    private fun showWelcomeOnce() {
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        if (prefs.getBoolean("welcomed", false)) return
+        val lines = mutableListOf("مرحباً بك في مساح", "", Contact.NAME)
+        if (Contact.EMAIL.isNotEmpty()) lines.add("البريد: ${Contact.EMAIL}")
+        if (Contact.PHONE.isNotEmpty()) lines.add("الهاتف: ${Contact.PHONE}")
+        AlertDialog.Builder(this)
+            .setMessage(lines.joinToString("\n"))
+            .setPositiveButton("متابعة") { _, _ -> prefs.edit().putBoolean("welcomed", true).apply() }
+            .setCancelable(false)
+            .show()
     }
 
     private fun snapLabel(m: SnapMode): String = when (m) {
