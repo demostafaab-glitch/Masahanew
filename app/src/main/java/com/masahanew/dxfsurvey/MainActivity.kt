@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TableLayout
 import android.widget.TableRow
 import android.widget.TextView
@@ -25,7 +26,8 @@ private data class SurveyPoint(
     val e: Double,
     val n: Double,
     val angleGon: Double?,
-    val distance: Double?
+    val distance: Double?,
+    val symbol: String = "◆"
 )
 
 class MainActivity : Activity() {
@@ -107,11 +109,11 @@ class MainActivity : Activity() {
         }
 
         // Survey point rows
-        stakeStation = PointRow("المحطة", Role.STATION, ::stationPicked)
-        stakeZero = PointRow("التصفير", Role.ZERO, ::zeroPicked)
-        stakeTarget = PointRow("الهدف", Role.TARGET, ::targetAdded)
-        detailStation = PointRow("المحطة", Role.STATION)
-        detailZero = PointRow("التصفير", Role.ZERO)
+        stakeStation = PointRow("▲", Role.STATION, ::stationPicked)
+        stakeZero = PointRow("■", Role.ZERO, ::zeroPicked)
+        stakeTarget = PointRow("●", Role.TARGET, ::targetAdded)
+        detailStation = PointRow("▲", Role.STATION)
+        detailZero = PointRow("■", Role.ZERO)
         angleField = numField("الزاوية الأفقية (غ)", null)
         distField = numField("المسافة (م)", null)
 
@@ -181,6 +183,19 @@ class MainActivity : Activity() {
             addView(snapRow)
             addView(stakeGroup)
             addView(detailGroup)
+            addView(TextView(this@MainActivity).apply { text = "حجم الرموز والنصوص" })
+            addView(SeekBar(this@MainActivity).apply {
+                max = 150
+                progress = 50
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                        dxfView.symbolScale = 0.5f + value / 100f
+                        dxfView.invalidate()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
             addView(resultView)
             addView(pointsTable)
             addView(clearButton)
@@ -232,7 +247,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateInfo() {
-        infoLine.text = "الوقوف: ${stationName ?: "-"}    التصفير: ${zeroName ?: "-"}    الأهداف: $targetCount"
+        infoLine.text = "▲ ${stationName ?: "-"}    ■ ${zeroName ?: "-"}    ● $targetCount"
     }
 
     // ---------- Picking ----------
@@ -272,6 +287,7 @@ class MainActivity : Activity() {
         stationName = name
         drawPoint(p, name)
         updateInfo()
+        updateGuides()
     }
 
     private fun zeroPicked(p: Survey.Pt) {
@@ -279,21 +295,15 @@ class MainActivity : Activity() {
         zeroName = name
         drawPoint(p, name)
         updateInfo()
+        updateGuides()
     }
 
     private fun targetAdded(p: Survey.Pt) {
         targetCount++
-        addPoint(p, withStake = true)
+        lastTarget = p
+        addPoint(p, withStake = true, symbol = "●")
         updateInfo()
-    }
-
-    private fun addManualTarget() {
-        val t = stakeTarget.value()
-        if (t == null) {
-            toast("أدخل إحداثيات الهدف")
-            return
-        }
-        targetAdded(t)
+        updateGuides()
     }
 
     /** Captures coordinates from the screen: the next tap shows its E and N. */
@@ -350,7 +360,7 @@ class MainActivity : Activity() {
     }
 
     /** Names the point, draws it, lists it. Angle and distance are added when station and zero exist. */
-    private fun addPoint(p: Survey.Pt, withStake: Boolean): String {
+    private fun addPoint(p: Survey.Pt, withStake: Boolean, symbol: String = "◆"): String {
         val name = nextName()
         var angle: Double? = null
         var dist: Double? = null
@@ -363,7 +373,7 @@ class MainActivity : Activity() {
                 dist = r.distance
             }
         }
-        addSurveyPoint(SurveyPoint(name, p.e, p.n, angle, dist))
+        addSurveyPoint(SurveyPoint(name, p.e, p.n, angle, dist, symbol))
         drawPoint(p, name)
         return name
     }
@@ -379,10 +389,50 @@ class MainActivity : Activity() {
             return
         }
         val p = Survey.pointFromAngleDistance(st, z, ang, d)
-        val name = nextName()
-        drawPoint(p, name)
-        addSurveyPoint(SurveyPoint(name, p.e, p.n, ang, d))
-        resultView.text = "تم إنشاء $name\nE = ${f4(p.e)}\nN = ${f4(p.n)}"
+        askPointName("P$pointNumber") { name ->
+            useName(name)
+            drawPoint(p, name)
+            addSurveyPoint(SurveyPoint(name, p.e, p.n, ang, d))
+            resultView.text = "تم إنشاء $name\nE = ${f4(p.e)}\nN = ${f4(p.n)}"
+        }
+    }
+
+    private var lastTarget: Survey.Pt? = null
+
+    private fun updateGuides() {
+        dxfView.setGuides(stakeStation.value(), stakeZero.value(), lastTarget)
+    }
+
+    /** Asks the user for a point name. A name already used asks for confirmation. */
+    private fun askPointName(defaultName: String, onNamed: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(defaultName)
+            hint = "اسم النقطة"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("اسم النقطة")
+            .setView(input)
+            .setPositiveButton("موافق") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { defaultName }
+                if (surveyPoints.any { it.name == name }) {
+                    AlertDialog.Builder(this)
+                        .setTitle("الاسم مستخدم")
+                        .setMessage("الاسم $name موجود مسبقاً. هل تريد استخدامه؟")
+                        .setPositiveButton("نعم") { _, _ -> onNamed(name) }
+                        .setNegativeButton("لا", null)
+                        .show()
+                } else {
+                    onNamed(name)
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    /** Keeps the automatic counter ahead of names typed by the user, such as P12. */
+    private fun useName(name: String) {
+        val n = Regex("P(\\d+)").matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
+        if (n != null && n >= pointNumber) pointNumber = n + 1
     }
 
     private fun nextName(): String = "P${pointNumber++}"
@@ -399,7 +449,7 @@ class MainActivity : Activity() {
     private fun addSurveyPoint(sp: SurveyPoint) {
         surveyPoints.add(sp)
         pointsTable.addView(TableRow(this).apply {
-            addView(cell(sp.name))
+            addView(cell("${sp.symbol} ${sp.name}"))
             addView(cell(f3(sp.e)))
             addView(cell(f3(sp.n)))
             addView(cell(sp.angleGon?.let { f4(it) } ?: "-"))
@@ -411,7 +461,9 @@ class MainActivity : Activity() {
         while (pointsTable.childCount > 1) pointsTable.removeViewAt(1)
         surveyPoints.clear()
         targetCount = 0
+        lastTarget = null
         updateInfo()
+        updateGuides()
     }
 
     private fun cell(text: String): TextView = TextView(this).apply {
