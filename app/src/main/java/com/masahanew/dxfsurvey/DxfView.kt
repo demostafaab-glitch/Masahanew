@@ -3,6 +3,7 @@ package com.masahanew.dxfsurvey
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
@@ -124,23 +125,70 @@ class DxfView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Symbol size in pixels: follows zoom, times the user's symbol scale, kept within limits. */
+    var symbolScale: Float = 1f
+    private var baseScale = 1f
+
+    private fun zoomRatio(): Float = (scale / baseScale).coerceIn(0.4f, 4f)
+
+    private fun symPx(basePx: Float): Float =
+        (basePx * zoomRatio() * symbolScale).coerceIn(basePx * 0.5f, basePx * 3f)
+
+    private var guideStation: Survey.Pt? = null
+    private var guideZero: Survey.Pt? = null
+    private var guideTarget: Survey.Pt? = null
+    private val guideZeroPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(30, 100, 230); strokeWidth = 3f; style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private val guideTargetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(0, 150, 60); strokeWidth = 3f; style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+
+    /** Dashed lines from the station to the zero and to the last target. */
+    fun setGuides(station: Survey.Pt?, zero: Survey.Pt?, target: Survey.Pt?) {
+        guideStation = station
+        guideZero = zero
+        guideTarget = target
+        invalidate()
+    }
+
+    private fun drawGuides(canvas: Canvas) {
+        val st = guideStation ?: return
+        guideZero?.let { canvas.drawLine(sx(st.e), sy(st.n), sx(it.e), sy(it.n), guideZeroPaint) }
+        guideTarget?.let { canvas.drawLine(sx(st.e), sy(st.n), sx(it.e), sy(it.n), guideTargetPaint) }
+    }
+
+    /** Puts (or moves) the marker of a role. Each role has one marker. */
+    fun setMarker(role: Role, x: Double, y: Double) {
+        markers.removeAll { it.role == role }
+        markers.add(Marker(role, x, y))
+        invalidate()
+    }
+
+    fun clearMarkers() {
+        markers.clear()
+        invalidate()
+    }
+
     private fun drawMarkers(canvas: Canvas) {
         for (mk in markers) {
             val x = sx(mk.x)
             val y = sy(mk.y)
+            val r = symPx(10f)
             when (mk.role) {
                 Role.STATION -> {
                     path.reset()
-                    path.moveTo(x, y - 14f)
-                    path.lineTo(x - 12f, y + 10f)
-                    path.lineTo(x + 12f, y + 10f)
+                    path.moveTo(x, y - r * 1.2f)
+                    path.lineTo(x - r, y + r * 0.8f)
+                    path.lineTo(x + r, y + r * 0.8f)
                     path.close()
                     canvas.drawPath(path, stationPaint)
                 }
-                Role.ZERO -> canvas.drawRect(x - 9f, y - 9f, x + 9f, y + 9f, zeroPaint)
-                Role.TARGET -> canvas.drawCircle(x, y, 10f, targetPaint)
+                Role.ZERO -> canvas.drawRect(x - r * 0.8f, y - r * 0.8f, x + r * 0.8f, y + r * 0.8f, zeroPaint)
+                Role.TARGET -> canvas.drawCircle(x, y, r * 0.8f, targetPaint)
             }
-            canvas.drawText(mk.role.label, x + 16f, y - 12f, markerTextPaint)
         }
     }
 
@@ -212,6 +260,7 @@ class DxfView(context: Context) : View(context) {
         val spanX = max(b[2] - b[0], 1e-6)
         val spanY = max(b[3] - b[1], 1e-6)
         scale = (min(width / spanX, height / spanY) * 0.9).toFloat()
+        baseScale = scale
         val cx = (b[0] + b[2]) / 2
         val cy = (b[1] + b[3]) / 2
         offsetX = width / 2f - (cx * scale).toFloat()
@@ -266,14 +315,15 @@ class DxfView(context: Context) : View(context) {
                         if (p.closed) path.close()
                         canvas.drawPath(path, paint)
                     }
-                    is Prim.Dot -> canvas.drawCircle(sx(p.x), sy(p.y), 5f, pointPaint)
+                    is Prim.Dot -> canvas.drawCircle(sx(p.x), sy(p.y), symPx(5f), pointPaint)
                     is Prim.Label -> {
-                        textPaint.textSize = (p.height * scale).toFloat().coerceIn(8f, 300f)
+                        textPaint.textSize = (p.height * scale * symbolScale).toFloat().coerceIn(10f, 40f)
                         canvas.drawText(p.text, sx(p.x), sy(p.y), textPaint)
                     }
                 }
             }
         }
+        drawGuides(canvas)
         drawMarkers(canvas)
         hoverSnap?.let { h ->
             val x = sx(h[0])
