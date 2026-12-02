@@ -87,13 +87,13 @@ class MainActivity : Activity() {
                 setOnClickListener { onClick() }
             })
         }
+        button("مساحة") { toggleSurveyPanel() }
         button("فتح") { openFile() }
         button("الأخيرة") { showRecentFiles() }
         button("تراجع") { undo() }
         button("نص") { editText() }
         button("إحداثيات") { startCoordCapture() }
         button("نقطة بالإحداثيات") { showManualPointDialog() }
-        button("مساحة") { toggleSurveyPanel() }
         button("إيقاف الالتقاط") { stopPicking() }
         button("حفظ كنسخة") { saveCopy() }
         button("+") { dxfView.zoomBy(1.25f) }
@@ -469,7 +469,9 @@ class MainActivity : Activity() {
 
     private fun addSurveyPoint(sp: SurveyPoint) {
         surveyPoints.add(sp)
+        val rowIndex = surveyPoints.size - 1
         pointsTable.addView(TableRow(this).apply {
+            setBackgroundColor(rowColors[rowIndex % rowColors.size])
             addView(cell("${sp.symbol} ${sp.name}", 0))
             addView(cell(f3(sp.e), 1))
             addView(cell(f3(sp.n), 2))
@@ -487,19 +489,19 @@ class MainActivity : Activity() {
         updateGuides()
     }
 
-    /** One color per table column: name, E, N, angle, distance. */
-    private val columnColors = intArrayOf(
-        Color.rgb(30, 136, 229),
-        Color.rgb(67, 160, 71),
-        Color.rgb(229, 57, 53),
-        Color.rgb(251, 140, 0),
-        Color.rgb(142, 36, 170)
+    /** Light background per table row, repeated in turn. */
+    private val rowColors = intArrayOf(
+        Color.rgb(227, 242, 253),
+        Color.rgb(232, 245, 233),
+        Color.rgb(255, 235, 238),
+        Color.rgb(255, 243, 224),
+        Color.rgb(243, 229, 245),
+        Color.rgb(224, 247, 250)
     )
 
     private fun cell(text: String, col: Int): TextView = TextView(this).apply {
         this.text = text
         textSize = 14f
-        setTextColor(columnColors[col])
         setPadding(12, 8, 12, 8)
     }
 
