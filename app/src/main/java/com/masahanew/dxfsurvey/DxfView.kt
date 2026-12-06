@@ -116,6 +116,7 @@ class DxfView(context: Context) : View(context) {
 
     /** Symbol size in pixels: follows zoom, times the user's symbol scale, kept within limits. */
     var symbolScale: Float = 1f
+    var textScale: Float = 1f
     private var baseScale = 1f
 
     private fun zoomRatio(): Float = (scale / baseScale).coerceIn(0.4f, 8f)
@@ -335,7 +336,7 @@ class DxfView(context: Context) : View(context) {
                     }
                     is Prim.Dot -> canvas.drawCircle(sx(p.x), sy(p.y), symPx(5f), pointPaint)
                     is Prim.Label -> {
-                        textPaint.textSize = (p.height * scale * symbolScale).toFloat().coerceIn(10f, 80f)
+                        textPaint.textSize = (p.height * scale * textScale).toFloat().coerceIn(10f, 80f)
                         canvas.drawText(p.text, sx(p.x), sy(p.y) - symPx(8f) - 4f, textPaint)
                     }
                 }
