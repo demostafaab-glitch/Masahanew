@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         status = TextView(this).apply {
             textSize = 14f
             setPadding(16, 8, 16, 8)
-            text = "مساح v${BuildConfig.VERSION_NAME} — تصميم المهندس ${Contact.NAME}"
+            text = "مساحة نيو v${BuildConfig.VERSION_NAME} — تصميم المهندس ${Contact.NAME}"
         }
         dxfView.onSelectionChanged = { e ->
             status.text = if (e != null) "محدد: ${e.type}" else "لا يوجد تحديد"
@@ -184,18 +184,13 @@ class MainActivity : Activity() {
             addView(snapRow)
             addView(stakeGroup)
             addView(detailGroup)
-            addView(TextView(this@MainActivity).apply { text = "حجم الرموز والنصوص" })
-            addView(SeekBar(this@MainActivity).apply {
-                max = 300
-                progress = 50
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
-                        dxfView.symbolScale = 0.5f + value / 100f
-                        dxfView.invalidate()
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
-                })
+            addView(scaleSlider("حجم الرموز") { value ->
+                dxfView.symbolScale = value
+                dxfView.invalidate()
+            })
+            addView(scaleSlider("حجم النصوص") { value ->
+                dxfView.textScale = value
+                dxfView.invalidate()
             })
             addView(resultView)
             addView(clearButton)
@@ -224,7 +219,7 @@ class MainActivity : Activity() {
     private fun showWelcomeOnce() {
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
         if (prefs.getBoolean("welcomed", false)) return
-        val lines = mutableListOf("مرحباً بك في مساح", "", Contact.NAME)
+        val lines = mutableListOf("مرحباً بك في مساحة نيو", "", Contact.NAME)
         if (Contact.EMAIL.isNotEmpty()) lines.add("البريد: ${Contact.EMAIL}")
         if (Contact.PHONE.isNotEmpty()) lines.add("الهاتف: ${Contact.PHONE}")
         AlertDialog.Builder(this)
@@ -251,6 +246,24 @@ class MainActivity : Activity() {
     private fun toggleSurveyPanel() {
         surveyPanel.visibility = if (surveyPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
+
+    /** A labelled slider from 0.5x to 3.5x; [onChange] receives the chosen factor. */
+    private fun scaleSlider(label: String, onChange: (Float) -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply { text = label })
+            addView(SeekBar(this@MainActivity).apply {
+                max = 300
+                progress = 50
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                        onChange(0.5f + value / 100f)
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+        }
 
     private fun showMode(stake: Boolean) {
         stakeGroup.visibility = if (stake) View.VISIBLE else View.GONE
